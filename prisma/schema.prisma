@@ -1,0 +1,265 @@
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+// ==========================================
+// ENUMS
+// ==========================================
+
+enum RunnerLevel {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+}
+
+enum ActivitySource {
+  GPS
+  MANUAL
+}
+
+enum TrainingGoal {
+  FIRST_5K
+  IMPROVE_5K
+  RUN_10K
+  HALF_MARATHON
+  MARATHON
+  IMPROVE_ENDURANCE
+  IMPROVE_SPEED
+}
+
+enum PlanStatus {
+  ACTIVE
+  COMPLETED
+  PAUSED
+  CANCELLED
+}
+
+enum WorkoutType {
+  EASY_RUN
+  LONG_RUN
+  INTERVALS
+  TEMPO
+  RECOVERY
+  REST
+  FARTLEK
+}
+
+enum SessionStatus {
+  PENDING
+  COMPLETED
+  SKIPPED
+}
+
+enum RecordDistance {
+  FIVE_K
+  TEN_K
+  HALF_MARATHON
+  MARATHON
+}
+
+// ==========================================
+// USERS
+// ==========================================
+
+model User {
+  id           String   @id @default(cuid()) @db.VarChar(30)
+  name         String   @db.VarChar(100)
+  email        String   @unique @db.VarChar(150)
+  passwordHash String   @db.VarChar(255)
+
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  profile         RunnerProfile?
+  activities      Activity[]
+  trainingPlans   TrainingPlan[]
+  personalRecords PersonalRecord[]
+  progressStats   ProgressStats[]
+}
+
+// ==========================================
+// RUNNER PROFILES
+// ==========================================
+
+model RunnerProfile {
+  id                  String      @id @default(cuid()) @db.VarChar(30)
+  userId              String      @unique @db.VarChar(30)
+
+  birthDate           DateTime?
+  weightKg            Decimal?    @db.Decimal(5, 2)
+  heightCm            Decimal?    @db.Decimal(5, 2)
+
+  level               RunnerLevel @default(BEGINNER)
+  weeklyAvailableDays Int         @default(3)
+  weeklyKm            Decimal     @default(0) @db.Decimal(6, 2)
+
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ==========================================
+// ACTIVITIES
+// ==========================================
+
+model Activity {
+  id                  String         @id @default(cuid()) @db.VarChar(30)
+  userId              String         @db.VarChar(30)
+
+  source              ActivitySource
+  title               String?        @db.VarChar(100)
+
+  distanceKm          Decimal        @db.Decimal(8, 3)
+  durationSeconds     Int
+  averagePaceSecKm    Int?
+  averageSpeedKmh     Decimal?       @db.Decimal(6, 2)
+
+  calories            Int?
+  elevationGainM      Int?
+  perceivedEffort     Int?
+
+  startedAt           DateTime
+  endedAt             DateTime?
+
+  createdAt           DateTime       @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  points ActivityPoint[]
+
+  trainingSessionId String? @unique @db.VarChar(30)
+  trainingSession   TrainingSession? @relation(fields: [trainingSessionId], references: [id], onDelete: SetNull)
+
+  @@index([userId, startedAt])
+}
+
+// ==========================================
+// ACTIVITY GPS POINTS
+// ==========================================
+
+model ActivityPoint {
+  id          String   @id @default(cuid()) @db.VarChar(30)
+  activityId  String   @db.VarChar(30)
+
+  latitude    Decimal  @db.Decimal(10, 7)
+  longitude   Decimal  @db.Decimal(10, 7)
+  altitude    Decimal? @db.Decimal(8, 2)
+
+  recordedAt  DateTime
+  sequence    Int
+
+  activity Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+
+  @@unique([activityId, sequence])
+  @@index([activityId, recordedAt])
+}
+
+// ==========================================
+// TRAINING PLANS
+// ==========================================
+
+model TrainingPlan {
+  id                String      @id @default(cuid()) @db.VarChar(30)
+  userId            String      @db.VarChar(30)
+
+  name              String      @db.VarChar(150)
+  goal              TrainingGoal
+  status            PlanStatus  @default(ACTIVE)
+
+  targetDistanceKm  Decimal?    @db.Decimal(6, 2)
+  targetTimeSeconds Int?
+
+  startDate         DateTime
+  targetDate        DateTime?
+
+  generatedByAI     Boolean     @default(false)
+
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  sessions TrainingSession[]
+
+  @@index([userId, status])
+}
+
+// ==========================================
+// TRAINING SESSIONS
+// ==========================================
+
+model TrainingSession {
+  id                  String        @id @default(cuid()) @db.VarChar(30)
+  trainingPlanId      String        @db.VarChar(30)
+
+  scheduledDate       DateTime
+  workoutType         WorkoutType
+  status              SessionStatus @default(PENDING)
+
+  title               String        @db.VarChar(120)
+  description         String?       @db.Text
+
+  targetDistanceKm    Decimal?      @db.Decimal(6, 2)
+  targetDurationMin   Int?
+  targetPaceMin       Int?
+  targetPaceMax       Int?
+
+  completedAt         DateTime?
+
+  createdAt           DateTime      @default(now())
+
+  trainingPlan TrainingPlan @relation(fields: [trainingPlanId], references: [id], onDelete: Cascade)
+
+  activity Activity?
+
+  @@index([trainingPlanId, scheduledDate])
+}
+
+// ==========================================
+// PERSONAL RECORDS
+// ==========================================
+
+model PersonalRecord {
+  id                String         @id @default(cuid()) @db.VarChar(30)
+  userId            String         @db.VarChar(30)
+
+  distance          RecordDistance
+  timeSeconds       Int
+  achievedAt        DateTime
+
+  createdAt         DateTime       @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, distance])
+}
+
+// ==========================================
+// PROGRESS STATISTICS
+// ==========================================
+
+model ProgressStats {
+  id                String   @id @default(cuid()) @db.VarChar(30)
+  userId            String   @db.VarChar(30)
+
+  date              DateTime @db.Date
+
+  totalDistanceKm   Decimal  @default(0) @db.Decimal(8, 2)
+  totalDurationSec  Int      @default(0)
+  totalActivities   Int      @default(0)
+  averagePaceSecKm  Int?
+
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, date])
+}
