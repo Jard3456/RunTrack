@@ -1,8 +1,9 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Stack } from "expo-router";
+import * as SecureStore from "expo-secure-store";
 import { StatusBar } from "expo-status-bar";
-import { useState } from "react";
-import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useEffect, useState } from "react";
+import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { api, pendingRuns, setPendingRuns } from "../ui/api";
 import type { Activity, NewRun, Session, Stats, User } from "../ui/api";
@@ -16,6 +17,8 @@ import type { Finished } from "../ui/RunScreen";
 import { SummaryScreen } from "../ui/SummaryScreen";
 import type { Summary } from "../ui/SummaryScreen";
 import { C, num } from "../ui/theme";
+
+const SESSION_KEY = "runtrack-sesion";
 
 type Tab = "home" | "calendar" | "run" | "progress" | "profile";
 
@@ -31,6 +34,7 @@ export default function App() {
   const [manual, setManual] = useState(false);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [restoring, setRestoring] = useState(true);
   const [form, setForm] = useState({ name: "", email: "", password: "", weight: "", km: "", minutes: "", seconds: "" });
   const set = (key: keyof typeof form) => (value: string) => setForm((f) => ({ ...f, [key]: value }));
 
@@ -62,11 +66,38 @@ export default function App() {
     setSessions(plan?.plan.sessions ?? []);
   }
 
+  // Al abrir la app recupera la sesion guardada
+  useEffect(() => {
+    (async () => {
+      try {
+        const saved = await SecureStore.getItemAsync(SESSION_KEY);
+        if (!saved) return;
+        const session: { token: string; user: User } = JSON.parse(saved);
+        setToken(session.token);
+        setUser(session.user);
+        setPending((await pendingRuns(session.user.id)).length);
+        await run(async () => {
+          try {
+            await reload(session.token);
+          } catch (error) {
+            // Solo se cierra la sesion si el token vencio; sin conexion se mantiene
+            if ((error as Error).message !== "Token no valido o vencido") throw error;
+            await logout();
+            throw new Error("Tu sesión venció, entra de nuevo");
+          }
+        });
+      } finally {
+        setRestoring(false);
+      }
+    })();
+  }, []);
+
   const enter = (path: "/auth/login" | "/auth/register") =>
     run(async () => {
       const data = await api(path, "", { name: form.name, email: form.email, password: form.password });
       setToken(data.token);
       setUser(data.user);
+      await SecureStore.setItemAsync(SESSION_KEY, JSON.stringify({ token: data.token, user: data.user }));
       set("password")("");
       setPending((await pendingRuns(data.user.id)).length);
       await reload(data.token);
@@ -129,7 +160,8 @@ export default function App() {
     }
   };
 
-  const logout = () => {
+  const logout = async () => {
+    await SecureStore.deleteItemAsync(SESSION_KEY);
     setToken("");
     setUser(null);
     setActivities([]);
@@ -155,7 +187,9 @@ export default function App() {
             </Pressable>
           ) : null}
 
-          {!token ? (
+          {restoring ? (
+            <ActivityIndicator style={{ flex: 1 }} size="large" color={C.lime} />
+          ) : !token ? (
             <ScrollView contentContainerStyle={[ui.content, { flexGrow: 1, justifyContent: "center" }]}
               keyboardShouldPersistTaps="handled">
               <Text style={s.logo}>RUN<Text style={{ color: C.lime }}>TRACK</Text></Text>
