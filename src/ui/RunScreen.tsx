@@ -2,10 +2,11 @@ import { Ionicons } from "@expo/vector-icons";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import * as Location from "expo-location";
 import { useEffect, useRef, useState } from "react";
-import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
+import { Alert, Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import MapView, { Polyline } from "react-native-maps";
 import type { NewRun, Point } from "./api";
 import { C, time } from "./theme";
+import { useAutoDim } from "./useAutoDim";
 
 type Coordinate = { latitude: number; longitude: number };
 
@@ -27,6 +28,7 @@ export function RunScreen({ onClose, onManual, onFinish }: {
   const [distance, setDistance] = useState(0);
   const [segments, setSegments] = useState<Coordinate[][]>([]);
   const [error, setError] = useState("");
+  const { dimmed, wake } = useAutoDim(status === "running");
 
   const map = useRef<MapView>(null);
   const watcher = useRef<Location.LocationSubscription | null>(null);
@@ -134,7 +136,15 @@ export function RunScreen({ onClose, onManual, onFinish }: {
   const km = distance / 1000;
 
   return (
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1 }} onTouchStart={() => status === "running" && wake()}>
+      {/* Pantalla negra: ahorra bateria y evita toques accidentales */}
+      <Modal visible={dimmed} transparent animationType="fade">
+        <Pressable style={s.black} onPress={wake}>
+          <Text style={s.blackValue}>{time(seconds)}</Text>
+          <Text style={s.label}>{km.toFixed(2)} km · toca para ver</Text>
+        </Pressable>
+      </Modal>
+
       <MapView ref={map} style={StyleSheet.absoluteFill} userInterfaceStyle="dark" showsUserLocation
         followsUserLocation={status !== "paused"}>
         {segments.map((segment, i) => (
@@ -183,5 +193,7 @@ const s = StyleSheet.create({
   controls: { flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 24 },
   round: { width: 56, height: 56, borderRadius: 28, backgroundColor: C.card, alignItems: "center", justifyContent: "center" },
   big: { width: 88, height: 88, borderRadius: 44, backgroundColor: C.lime },
+  black: { flex: 1, backgroundColor: "#000", alignItems: "center", justifyContent: "center", gap: 8 },
+  blackValue: { color: C.muted, fontSize: 56, fontWeight: "800" },
   error: { color: C.text, backgroundColor: C.red, padding: 10, borderRadius: 12, overflow: "hidden" },
 });
