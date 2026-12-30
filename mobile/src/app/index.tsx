@@ -8,7 +8,7 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { api, pendingRuns, setPendingRuns } from "../ui/api";
 import type { Activity, NewRun, Session, Stats, User } from "../ui/api";
 import { CalendarScreen } from "../ui/CalendarScreen";
-import { Button, Card, Field, ui } from "../ui/components";
+import { Button, Card, Chip, Field, ui } from "../ui/components";
 import type { IconName } from "../ui/components";
 import { HomeScreen } from "../ui/HomeScreen";
 import { ProgressScreen } from "../ui/ProgressScreen";
@@ -32,6 +32,8 @@ export default function App() {
   const [pending, setPending] = useState(0);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [manual, setManual] = useState(false);
+  const [runSession, setRunSession] = useState<Session | null>(null);
+  const [effortFor, setEffortFor] = useState<Finished | null>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [restoring, setRestoring] = useState(true);
@@ -117,6 +119,21 @@ export default function App() {
     await setPendingRuns(userId, queue);
     setPending(queue.length);
     setTab("home");
+    setRunSession(null);
+    // Si era una sesion del plan, primero se pregunta el esfuerzo
+    if (route.run.sessionId) setEffortFor(route);
+    else await showAndUpload(route);
+  }
+
+  async function saveEffort(effort: number) {
+    const route = effortFor!;
+    setEffortFor(null);
+    const queue = await pendingRuns(user!.id);
+    await setPendingRuns(user!.id, queue.map((r) => (r.startedAt === route.run.startedAt ? { ...r, effort } : r)));
+    await showAndUpload(route);
+  }
+
+  async function showAndUpload(route: Finished) {
     const distance = route.run.distanceKm;
     const previous = stats?.records.fiveKSeconds;
     const local: Activity = {
@@ -132,12 +149,27 @@ export default function App() {
     }
   }
 
+  async function upload(item: NewRun): Promise<Activity> {
+    if (item.sessionId && item.effort) {
+      try {
+        const result = await api(`/sessions/${item.sessionId}/complete`, token, item);
+        if (result.adjustedSessions) setMessage(`Carga reducida en ${result.adjustedSessions} sesiones`);
+        return result.activity;
+      } catch (error) {
+        // Si la sesion ya no existe o ya estaba hecha, la carrera se guarda igual
+        const text = (error as Error).message;
+        if (text !== "Sesion no encontrada" && text !== "Esta sesion ya fue registrada") throw error;
+      }
+    }
+    return (await api("/activities", token, item)).activity;
+  }
+
   async function sync() {
     let last: Activity | null = null;
     const ok = await run(async () => {
       const queue: NewRun[] = await pendingRuns(user!.id);
       while (queue.length) {
-        last = (await api("/activities", token, queue[0])).activity;
+        last = await upload(queue[0]!);
         queue.shift();
         await setPendingRuns(user!.id, queue);
         setPending(queue.length);
@@ -207,9 +239,12 @@ export default function App() {
               pending={pending} onSync={sync} onCalendar={() => setTab("calendar")}
               onOpen={(activity) => setSummary({ activity })} />
           ) : tab === "calendar" ? (
-            <CalendarScreen sessions={sessions} send={send} busy={busy} />
+            <CalendarScreen sessions={sessions} send={send} busy={busy} onRun={(session) => {
+              setRunSession(session);
+              setTab("run");
+            }} />
           ) : tab === "run" ? (
-            <RunScreen onClose={() => setTab("home")} onManual={() => setManual(true)} onFinish={finishRun} />
+            <RunScreen session={runSession} onClose={() => { setRunSession(null); setTab("home"); }} onManual={() => setManual(true)} onFinish={finishRun} />
           ) : tab === "progress" ? (
             <ProgressScreen stats={stats} />
           ) : (
@@ -231,7 +266,10 @@ export default function App() {
           {token && !summary && tab !== "run" ? (
             <View style={s.bar}>
               {tabs.map(([key, icon, label]) => (
-                <Pressable key={key} style={s.tab} onPress={() => setTab(key)}>
+                <Pressable key={key} style={s.tab} onPress={() => {
+                  if (key === "run") setRunSession(null);
+                  setTab(key);
+                }}>
                   {key === "run" ? (
                     <View style={s.run}><Ionicons name={icon} size={28} color={C.ink} /></View>
                   ) : (
@@ -245,6 +283,20 @@ export default function App() {
             </View>
           ) : null}
         </KeyboardAvoidingView>
+
+        <Modal visible={effortFor !== null} transparent animationType="fade">
+          <View style={s.overlay}>
+            <Card>
+              <Text style={ui.h2}>¿Qué tan duro fue?</Text>
+              <Text style={ui.muted}>1 muy fácil, 10 máximo. Con esto se ajusta tu plan.</Text>
+              <View style={ui.chips}>
+                {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
+                  <Chip key={n} label={String(n)} active={false} onPress={() => saveEffort(n)} />
+                ))}
+              </View>
+            </Card>
+          </View>
+        </Modal>
 
         <Modal visible={manual} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setManual(false)}>
           <ScrollView style={{ backgroundColor: C.bg }} contentContainerStyle={{ padding: 20, gap: 14 }}
@@ -266,6 +318,7 @@ export default function App() {
 }
 
 const s = StyleSheet.create({
+  overlay: { flex: 1, justifyContent: "center", padding: 20, backgroundColor: "rgba(0,0,0,0.8)" },
   logo: { color: C.text, fontSize: 40, fontWeight: "900", fontStyle: "italic", textAlign: "center", marginBottom: 20 },
   message: { backgroundColor: C.lime, color: C.ink, padding: 12, marginHorizontal: 16, borderRadius: 14, overflow: "hidden", fontWeight: "600" },
   bar: { position: "absolute", left: 14, right: 14, bottom: 8, flexDirection: "row", alignItems: "center", backgroundColor: C.card2, borderRadius: 36, paddingVertical: 8 },

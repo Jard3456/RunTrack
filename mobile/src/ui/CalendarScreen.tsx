@@ -9,7 +9,9 @@ const WEEKDAYS = [1, 2, 3, 4, 5, 6, 0];
 
 type Send = (path: string, body: object) => Promise<boolean>;
 
-export function CalendarScreen({ sessions, send, busy }: { sessions: Session[]; send: Send; busy: boolean }) {
+export function CalendarScreen({ sessions, send, busy, onRun }: {
+  sessions: Session[]; send: Send; busy: boolean; onRun: (session: Session) => void;
+}) {
   const [weeksShown, setWeeksShown] = useState(3);
   const [creating, setCreating] = useState(false);
   const [selected, setSelected] = useState<Session | null>(null);
@@ -90,7 +92,13 @@ export function CalendarScreen({ sessions, send, busy }: { sessions: Session[]; 
 
       <Modal visible={selected !== null} animationType="slide" presentationStyle="pageSheet"
         onRequestClose={() => setSelected(null)}>
-        {selected && <SessionDetail session={selected} send={send} busy={busy} onClose={() => setSelected(null)} />}
+        {selected && (
+          <SessionDetail session={selected} send={send} busy={busy} onClose={() => setSelected(null)}
+            onRun={() => {
+              setSelected(null);
+              onRun(selected);
+            }} />
+        )}
       </Modal>
       <Modal visible={creating} animationType="slide" presentationStyle="pageSheet"
         onRequestClose={() => setCreating(false)}>
@@ -102,7 +110,9 @@ export function CalendarScreen({ sessions, send, busy }: { sessions: Session[]; 
 
 const sheet = { padding: 20, gap: 14, backgroundColor: C.bg, flexGrow: 1 } as const;
 
-function SessionDetail({ session, send, busy, onClose }: { session: Session; send: Send; busy: boolean; onClose: () => void }) {
+function SessionDetail({ session, send, busy, onClose, onRun }: {
+  session: Session; send: Send; busy: boolean; onClose: () => void; onRun: () => void;
+}) {
   const [km, setKm] = useState("");
   const [minutes, setMinutes] = useState("");
   const [effort, setEffort] = useState("");
@@ -120,6 +130,8 @@ function SessionDetail({ session, send, busy, onClose }: { session: Session; sen
 
       {session.status === "PENDING" && (
         <>
+          <Button label="▶ Correr esta sesión con GPS" onPress={onRun} />
+          <Text style={[ui.muted, { textAlign: "center" }]}>o regístrala a mano</Text>
           <View style={ui.row}>
             <Field label="Distancia (km)" value={km} onChange={setKm} keyboard="decimal-pad" />
             <Field label="Minutos" value={minutes} onChange={setMinutes} keyboard="decimal-pad" />
@@ -130,7 +142,7 @@ function SessionDetail({ session, send, busy, onClose }: { session: Session; sen
               <Chip key={n} label={n} active={effort === n} onPress={() => setEffort(n)} />
             ))}
           </View>
-          <Button label="Completar sesión" disabled={busy} onPress={async () => {
+          <Button label="Completar sesión" secondary disabled={busy} onPress={async () => {
             const ok = await send(`/sessions/${session.id}/complete`, {
               distanceKm: num(km), durationSeconds: Math.round(num(minutes) * 60), effort: Number(effort),
             });

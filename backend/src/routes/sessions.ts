@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { parsePoints } from "../lib/points.js";
 import { prisma } from "../lib/prisma.js";
 import { requireAuth } from "../middleware/auth.js";
 import { reduceLoad } from "../planner/adjust.js";
@@ -14,6 +15,13 @@ sessionsRouter.post("/:id/complete", async (req, res) => {
   if (!(distanceKm >= 0.01 && distanceKm <= 500) || !Number.isInteger(durationSeconds) ||
       durationSeconds < 1 || durationSeconds > 172800 || !Number.isInteger(effort) || effort < 1 || effort > 10) {
     res.status(400).json({ error: "Revisa distanceKm, durationSeconds y effort (1 a 10)" });
+    return;
+  }
+
+  const startedAt = new Date(req.body?.startedAt ?? Date.now() - durationSeconds * 1000);
+  const points = parsePoints(req.body?.points);
+  if (!points || Number.isNaN(startedAt.getTime())) {
+    res.status(400).json({ error: "Revisa startedAt y points" });
     return;
   }
 
@@ -35,12 +43,12 @@ sessionsRouter.post("/:id/complete", async (req, res) => {
   const weightKg = profile?.weightKg ? Number(profile.weightKg) : null;
   const now = new Date();
 
-  await prisma.$transaction([
+  const [activity] = await prisma.$transaction([
     prisma.activity.create({
       data: {
         userId,
         trainingSessionId: session.id,
-        source: "MANUAL",
+        source: req.body?.source === "GPS" ? "GPS" : "MANUAL",
         title: session.title,
         distanceKm,
         durationSeconds,
@@ -48,8 +56,9 @@ sessionsRouter.post("/:id/complete", async (req, res) => {
         averagePaceSecKm: Math.round(durationSeconds / distanceKm),
         averageSpeedKmh: Number((distanceKm / (durationSeconds / 3600)).toFixed(2)),
         calories: weightKg ? Math.round(weightKg * distanceKm * 1.036) : null,
-        startedAt: new Date(now.getTime() - durationSeconds * 1000),
-        endedAt: now,
+        startedAt,
+        endedAt: new Date(startedAt.getTime() + durationSeconds * 1000),
+        points: { createMany: { data: points } },
       },
     }),
     prisma.trainingSession.update({
@@ -83,5 +92,5 @@ sessionsRouter.post("/:id/complete", async (req, res) => {
     changes.map(({ id, ...data }) => prisma.trainingSession.update({ where: { id }, data })),
   );
 
-  res.status(201).json({ completed: true, adjustedSessions: changes.length });
+  res.status(201).json({ completed: true, activity, adjustedSessions: changes.length });
 });

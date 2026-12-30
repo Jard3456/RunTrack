@@ -4,7 +4,7 @@ import * as Location from "expo-location";
 import { useEffect, useRef, useState } from "react";
 import { Alert, Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import MapView, { Polyline } from "react-native-maps";
-import type { NewRun, Point } from "./api";
+import type { NewRun, Point, Session } from "./api";
 import { C, time } from "./theme";
 import { useAutoDim } from "./useAutoDim";
 
@@ -20,7 +20,8 @@ function meters(a: Coordinate, b: Coordinate) {
 
 export type Finished = { run: NewRun; segments: Coordinate[][]; splits: number[] };
 
-export function RunScreen({ onClose, onManual, onFinish }: {
+export function RunScreen({ session, onClose, onManual, onFinish }: {
+  session: Session | null;
   onClose: () => void; onManual: () => void; onFinish: (result: Finished) => void;
 }) {
   const [status, setStatus] = useState<"ready" | "running" | "paused">("ready");
@@ -116,7 +117,8 @@ export function RunScreen({ onClose, onManual, onFinish }: {
     onFinish({
       run: {
         source: "GPS",
-        title: "Carrera con GPS",
+        title: session?.title ?? "Carrera con GPS",
+        ...(session ? { sessionId: session.id } : {}),
         distanceKm: Math.round(total.current) / 1000,
         durationSeconds: Math.round(elapsed.current / 1000),
         startedAt: startedAt.current,
@@ -154,12 +156,19 @@ export function RunScreen({ onClose, onManual, onFinish }: {
 
       <View style={s.top}>
         {status === "ready" ? round("arrow-back", onClose) : <View style={{ width: 56 }} />}
-        <Text style={s.title}>Correr</Text>
-        {status === "ready" ? round("create-outline", onManual) : <View style={{ width: 56 }} />}
+        <Text style={s.title}>{session?.title ?? "Correr"}</Text>
+        {status === "ready" && !session ? round("create-outline", onManual) : <View style={{ width: 56 }} />}
       </View>
 
       <View style={s.bottom}>
         {error ? <Text style={s.error}>{error}</Text> : null}
+        {session && (
+          <Text style={s.goal}>
+            Meta: {session.targetDistanceKm ? `${Number(session.targetDistanceKm)} km` : `${session.targetDurationMin} min`}
+            {session.targetPaceMin && session.targetPaceMax
+              ? ` · ${time(session.targetPaceMin)} a ${time(session.targetPaceMax)} /km` : ""}
+          </Text>
+        )}
         <View style={s.panel}>
           {[
             [time(seconds), "Tiempo"],
@@ -195,5 +204,6 @@ const s = StyleSheet.create({
   big: { width: 88, height: 88, borderRadius: 44, backgroundColor: C.lime },
   black: { flex: 1, backgroundColor: "#000", alignItems: "center", justifyContent: "center", gap: 8 },
   blackValue: { color: C.muted, fontSize: 56, fontWeight: "800" },
+  goal: { color: C.ink, backgroundColor: C.lime, fontWeight: "800", textAlign: "center", padding: 10, borderRadius: 14, overflow: "hidden" },
   error: { color: C.text, backgroundColor: C.red, padding: 10, borderRadius: 12, overflow: "hidden" },
 });

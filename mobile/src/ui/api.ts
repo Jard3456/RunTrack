@@ -48,6 +48,8 @@ export type NewRun = {
   durationSeconds: number;
   startedAt: string;
   points: Point[];
+  sessionId?: string; // sesion del plan que se corrio
+  effort?: number;
 };
 
 export async function api(path: string, token: string, body?: object, method = body ? "POST" : "GET") {
