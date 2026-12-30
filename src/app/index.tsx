@@ -1,0 +1,240 @@
+import { Ionicons } from "@expo/vector-icons";
+import { Stack } from "expo-router";
+import { StatusBar } from "expo-status-bar";
+import { useState } from "react";
+import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { api, pendingRuns, setPendingRuns } from "../ui/api";
+import type { Activity, NewRun, Session, Stats, User } from "../ui/api";
+import { CalendarScreen } from "../ui/CalendarScreen";
+import { Button, Card, Field, ui } from "../ui/components";
+import type { IconName } from "../ui/components";
+import { HomeScreen } from "../ui/HomeScreen";
+import { ProgressScreen } from "../ui/ProgressScreen";
+import { RunScreen } from "../ui/RunScreen";
+import type { Finished } from "../ui/RunScreen";
+import { SummaryScreen } from "../ui/SummaryScreen";
+import type { Summary } from "../ui/SummaryScreen";
+import { C, num } from "../ui/theme";
+
+type Tab = "home" | "calendar" | "run" | "progress" | "profile";
+
+export default function App() {
+  const [token, setToken] = useState("");
+  const [user, setUser] = useState<User | null>(null);
+  const [tab, setTab] = useState<Tab>("home");
+  const [activities, setActivities] = useState<Activity[]>([]);
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [stats, setStats] = useState<Stats | null>(null);
+  const [pending, setPending] = useState(0);
+  const [summary, setSummary] = useState<Summary | null>(null);
+  const [manual, setManual] = useState(false);
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [form, setForm] = useState({ name: "", email: "", password: "", weight: "", km: "", minutes: "", seconds: "" });
+  const set = (key: keyof typeof form) => (value: string) => setForm((f) => ({ ...f, [key]: value }));
+
+  async function run(action: () => Promise<void>) {
+    setBusy(true);
+    setMessage("");
+    try {
+      await action();
+      return true;
+    } catch (error) {
+      setMessage((error as Error).message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function reload(currentToken: string) {
+    const [list, numbers, plan] = await Promise.all([
+      api("/activities", currentToken),
+      api("/stats", currentToken),
+      api("/plans/active", currentToken).catch((error: Error) => {
+        if (error.message !== "No tienes un plan activo") throw error;
+        return null;
+      }),
+    ]);
+    setActivities(list.activities);
+    setStats(numbers);
+    setSessions(plan?.plan.sessions ?? []);
+  }
+
+  const enter = (path: "/auth/login" | "/auth/register") =>
+    run(async () => {
+      const data = await api(path, "", { name: form.name, email: form.email, password: form.password });
+      setToken(data.token);
+      setUser(data.user);
+      set("password")("");
+      setPending((await pendingRuns(data.user.id)).length);
+      await reload(data.token);
+    });
+
+  const send = (path: string, body: object) =>
+    run(async () => {
+      const result = await api(path, token, body);
+      await reload(token);
+      if (result.adjustedSessions) setMessage(`Carga reducida en ${result.adjustedSessions} sesiones`);
+    });
+
+  // La carrera se guarda primero en el telefono y luego se sube
+  async function finishRun(route: Finished) {
+    const userId = user!.id;
+    const queue = [...(await pendingRuns(userId)), route.run];
+    await setPendingRuns(userId, queue);
+    setPending(queue.length);
+    setTab("home");
+    const distance = route.run.distanceKm;
+    const previous = stats?.records.fiveKSeconds;
+    const local: Activity = {
+      id: route.run.startedAt, title: route.run.title, source: "GPS", startedAt: route.run.startedAt,
+      distanceKm: String(distance), durationSeconds: route.run.durationSeconds,
+      averagePaceSecKm: Math.round(route.run.durationSeconds / distance), calories: null,
+    };
+    setSummary({ activity: local, route });
+    const saved = await sync();
+    if (saved) {
+      const record = distance >= 5 && distance <= 5.25 && (!previous || saved.durationSeconds < previous);
+      setSummary({ activity: saved, route, record });
+    }
+  }
+
+  async function sync() {
+    let last: Activity | null = null;
+    const ok = await run(async () => {
+      const queue: NewRun[] = await pendingRuns(user!.id);
+      while (queue.length) {
+        last = (await api("/activities", token, queue[0])).activity;
+        queue.shift();
+        await setPendingRuns(user!.id, queue);
+        setPending(queue.length);
+      }
+      await reload(token);
+    });
+    if (!ok) setMessage("Sin conexión: la carrera quedó guardada en el teléfono");
+    return last as Activity | null;
+  }
+
+  const saveManual = async () => {
+    const ok = await send("/activities", {
+      distanceKm: num(form.km),
+      durationSeconds: num(form.minutes) * 60 + num(form.seconds),
+    });
+    if (ok) {
+      setForm((f) => ({ ...f, km: "", minutes: "", seconds: "" }));
+      setManual(false);
+      setTab("home");
+    }
+  };
+
+  const logout = () => {
+    setToken("");
+    setUser(null);
+    setActivities([]);
+    setSessions([]);
+    setStats(null);
+    setTab("home");
+  };
+
+  const tabs: [Tab, IconName, string][] = [
+    ["home", "home", "Inicio"], ["calendar", "calendar", "Plan"], ["run", "navigate", "Correr"],
+    ["progress", "stats-chart", "Progreso"], ["profile", "person", "Perfil"],
+  ];
+
+  return (
+    <SafeAreaProvider>
+      <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
+        <Stack.Screen options={{ headerShown: false }} />
+        <StatusBar style="light" />
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+          {message ? (
+            <Pressable onPress={() => setMessage("")}>
+              <Text style={s.message}>{message}</Text>
+            </Pressable>
+          ) : null}
+
+          {!token ? (
+            <ScrollView contentContainerStyle={[ui.content, { flexGrow: 1, justifyContent: "center" }]}
+              keyboardShouldPersistTaps="handled">
+              <Text style={s.logo}>RUN<Text style={{ color: C.lime }}>TRACK</Text></Text>
+              <Field label="Correo" value={form.email} onChange={set("email")} keyboard="email-address" />
+              <Field label="Clave" value={form.password} onChange={set("password")} secure />
+              <Button label="ENTRAR" disabled={busy} onPress={() => enter("/auth/login")} />
+              <Text style={[ui.muted, { textAlign: "center" }]}>¿Eres nuevo? Escribe tu nombre.</Text>
+              <Field label="Nombre" value={form.name} onChange={set("name")} />
+              <Button label="Crear cuenta" secondary disabled={busy} onPress={() => enter("/auth/register")} />
+            </ScrollView>
+          ) : summary ? (
+            <SummaryScreen summary={summary} onClose={() => setSummary(null)} />
+          ) : tab === "home" ? (
+            <HomeScreen name={user?.name ?? ""} activities={activities} sessions={sessions} stats={stats}
+              pending={pending} onSync={sync} onCalendar={() => setTab("calendar")}
+              onOpen={(activity) => setSummary({ activity })} />
+          ) : tab === "calendar" ? (
+            <CalendarScreen sessions={sessions} send={send} busy={busy} />
+          ) : tab === "run" ? (
+            <RunScreen onClose={() => setTab("home")} onManual={() => setManual(true)} onFinish={finishRun} />
+          ) : tab === "progress" ? (
+            <ProgressScreen stats={stats} />
+          ) : (
+            <ScrollView contentContainerStyle={ui.content} keyboardShouldPersistTaps="handled">
+              <Text style={ui.h1}>Perfil</Text>
+              <Card>
+                <Text style={ui.h2}>{user?.name}</Text>
+                <Text style={ui.muted}>{user?.email}</Text>
+                <Field label="Peso (kg), para calcular calorías" value={form.weight} onChange={set("weight")} keyboard="decimal-pad" />
+                <Button label="Guardar peso" disabled={busy} onPress={() => run(async () => {
+                  await api("/profile/weight", token, { weightKg: num(form.weight) }, "PUT");
+                  setMessage("Peso guardado");
+                })} />
+              </Card>
+              <Button label="Cerrar sesión" secondary onPress={logout} />
+            </ScrollView>
+          )}
+
+          {token && !summary && tab !== "run" ? (
+            <View style={s.bar}>
+              {tabs.map(([key, icon, label]) => (
+                <Pressable key={key} style={s.tab} onPress={() => setTab(key)}>
+                  {key === "run" ? (
+                    <View style={s.run}><Ionicons name={icon} size={28} color={C.ink} /></View>
+                  ) : (
+                    <>
+                      <Ionicons name={icon} size={22} color={tab === key ? C.lime : C.muted} />
+                      <Text style={{ fontSize: 11, color: tab === key ? C.text : C.muted }}>{label}</Text>
+                    </>
+                  )}
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
+        </KeyboardAvoidingView>
+
+        <Modal visible={manual} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setManual(false)}>
+          <ScrollView style={{ backgroundColor: C.bg }} contentContainerStyle={{ padding: 20, gap: 14 }}
+            keyboardShouldPersistTaps="handled">
+            <Text style={ui.h1}>Registro manual</Text>
+            {message ? <Text style={s.message}>{message}</Text> : null}
+            <Field label="Distancia (km)" value={form.km} onChange={set("km")} keyboard="decimal-pad" />
+            <View style={ui.row}>
+              <Field label="Minutos" value={form.minutes} onChange={set("minutes")} keyboard="number-pad" />
+              <Field label="Segundos" value={form.seconds} onChange={set("seconds")} keyboard="number-pad" />
+            </View>
+            <Button label="Guardar" disabled={busy} onPress={saveManual} />
+            <Button label="Cancelar" secondary onPress={() => setManual(false)} />
+          </ScrollView>
+        </Modal>
+      </SafeAreaView>
+    </SafeAreaProvider>
+  );
+}
+
+const s = StyleSheet.create({
+  logo: { color: C.text, fontSize: 40, fontWeight: "900", fontStyle: "italic", textAlign: "center", marginBottom: 20 },
+  message: { backgroundColor: C.lime, color: C.ink, padding: 12, marginHorizontal: 16, borderRadius: 14, overflow: "hidden", fontWeight: "600" },
+  bar: { position: "absolute", left: 14, right: 14, bottom: 8, flexDirection: "row", alignItems: "center", backgroundColor: C.card2, borderRadius: 36, paddingVertical: 8 },
+  tab: { flex: 1, alignItems: "center", gap: 2 },
+  run: { width: 56, height: 56, borderRadius: 28, backgroundColor: C.lime, alignItems: "center", justifyContent: "center" },
+});

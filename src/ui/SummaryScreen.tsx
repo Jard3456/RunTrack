@@ -1,0 +1,69 @@
+import { Ionicons } from "@expo/vector-icons";
+import { ScrollView, Text, View } from "react-native";
+import MapView, { Polyline } from "react-native-maps";
+import type { Activity } from "./api";
+import { Bars, Button, Card, Tile, ui } from "./components";
+import type { Finished } from "./RunScreen";
+import { C, shortDate, time } from "./theme";
+
+export type Summary = { activity: Activity; route?: Finished; record?: boolean };
+
+export function SummaryScreen({ summary, onClose }: { summary: Summary; onClose: () => void }) {
+  const { activity, route, record } = summary;
+  const all = route?.segments.flat() ?? [];
+  const lats = all.map((p) => p.latitude);
+  const lons = all.map((p) => p.longitude);
+
+  return (
+    <ScrollView contentContainerStyle={[ui.content, { paddingBottom: 30 }]}>
+      <Text style={[ui.h2, { textAlign: "center" }]}>Resumen de la carrera</Text>
+
+      <Card style={{ padding: 0, overflow: "hidden" }}>
+        {all.length > 1 && (
+          <MapView style={{ height: 230 }} userInterfaceStyle="dark" scrollEnabled={false} zoomEnabled={false}
+            initialRegion={{
+              latitude: (Math.min(...lats) + Math.max(...lats)) / 2,
+              longitude: (Math.min(...lons) + Math.max(...lons)) / 2,
+              latitudeDelta: Math.max(0.003, (Math.max(...lats) - Math.min(...lats)) * 1.4),
+              longitudeDelta: Math.max(0.003, (Math.max(...lons) - Math.min(...lons)) * 1.4),
+            }}>
+            {route!.segments.map((segment, i) => (
+              <Polyline key={i} coordinates={segment} strokeColor={C.lime} strokeWidth={5} />
+            ))}
+          </MapView>
+        )}
+        <View style={{ padding: 18, gap: 6 }}>
+          {record && (
+            <Text style={{ color: C.lime, fontWeight: "800" }}>
+              <Ionicons name="star" size={13} /> NUEVO RÉCORD PERSONAL
+            </Text>
+          )}
+          <Text style={[ui.h1, { fontStyle: "italic" }]}>{(activity.title ?? "Carrera").toUpperCase()}</Text>
+          <Text style={ui.muted}>{shortDate(new Date(activity.startedAt))}</Text>
+        </View>
+      </Card>
+
+      <View style={ui.row}>
+        <Tile icon="location" label="DISTANCIA" value={String(Number(activity.distanceKm))} unit="km" />
+        <Tile icon="stopwatch" label="TIEMPO" value={time(activity.durationSeconds)} />
+      </View>
+      <View style={ui.row}>
+        <Tile icon="flash" label="RITMO" value={time(activity.averagePaceSecKm)} unit="/km" />
+        <Tile icon="flame" label="CALORÍAS" value={String(activity.calories ?? "-")} />
+      </View>
+
+      {route && route.splits.length > 0 && (
+        <Card>
+          <Text style={ui.muted}>RITMO POR KILÓMETRO (barra más alta = más rápido)</Text>
+          <Bars items={route.splits.slice(-10).map((split, i, list) => ({
+            label: `km ${route.splits.length - list.length + i + 1}`,
+            value: Math.min(...list) / split,
+            top: time(split),
+          }))} />
+        </Card>
+      )}
+
+      <Button label="CONTINUAR" onPress={onClose} />
+    </ScrollView>
+  );
+}
