@@ -271,7 +271,7 @@ export default function App() {
               pending={pending} onSync={sync} onCalendar={() => setTab("calendar")}
               onOpen={openActivity} />
           ) : tab === "calendar" ? (
-            <CalendarScreen sessions={sessions} send={send} busy={busy} onRun={(session) => {
+            <CalendarScreen token={token} sessions={sessions} send={send} busy={busy} onRun={(session) => {
               setRunSession(session);
               setTab("run");
             }} />
@@ -282,6 +282,9 @@ export default function App() {
           ) : (
             <ProfileScreen user={user!} token={token} onLogout={logout}
               weekKm={stats?.weekly.find((w) => w.period === isoDay(mondayOf(new Date())))?.distanceKm ?? 0}
+              weekDays={new Set(activities.map((a) => new Date(a.startedAt))
+                .filter((d) => d >= new Date(new Date(mondayOf(new Date())).setHours(0, 0, 0, 0)))
+                .map(isoDay)).size}
               appRecords={{
                 FIVE_K: stats?.records.fiveKSeconds ?? null,
                 TEN_K: stats?.records.tenKSeconds ?? null,

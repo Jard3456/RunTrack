@@ -1,6 +1,7 @@
 export type PlanInput = {
   goal: "FIRST_5K" | "IMPROVE_5K";
-  days: number[]; // 0 = domingo ... 6 = sabado
+  days: number[]; // dias en los que puede correr: 0 = domingo ... 6 = sabado
+  sessionsPerWeek: number;
   targetDate: Date;
   today: Date;
   weeklyKm: number;
@@ -21,18 +22,67 @@ export type PlannedSession = {
 const DAY = 86_400_000;
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
+// Distancia en dias entre dos dias de la semana (domingo y lunes estan seguidos)
+const distance = (a: number, b: number) => Math.min((a - b + 7) % 7, (b - a + 7) % 7);
+
+// De los dias disponibles elige los "count" mejor repartidos, para dejar el mayor descanso posible
+function pickDays(available: number[], count: number) {
+  const options: number[][] = [];
+  const combine = (from: number, chosen: number[]) => {
+    if (chosen.length === count) {
+      options.push(chosen);
+      return;
+    }
+    for (let i = from; i < available.length; i++) combine(i + 1, [...chosen, available[i]!]);
+  };
+  combine(0, []);
+
+  // Primero el descanso mas corto entre sesiones, luego el siguiente; al final prefiere fin de semana
+  const score = (days: number[]) => [
+    ...days.map((d, i) => (days[(i + 1) % days.length]! - d + 7) % 7).sort((a, b) => a - b),
+    days.includes(0) ? 1 : 0,
+    days.includes(6) ? 1 : 0,
+  ];
+  return options.sort((a, b) => compare(score(b), score(a)))[0]!;
+}
+
+function compare(a: number[], b: number[]) {
+  const i = a.findIndex((value, index) => value !== b[index]);
+  return i === -1 ? 0 : a[i]! - b[i]!;
+}
+
+// Tirada larga y sesion de calidad nunca en dias seguidos; la larga, de preferencia domingo o sabado
+function hardDays(days: number[]) {
+  const pairs = days.flatMap((long) =>
+    days.filter((quality) => distance(long, quality) >= 2).map((quality) => ({ long, quality })));
+  const score = (p: { long: number; quality: number }) =>
+    [p.long === 0 ? 2 : p.long === 6 ? 1 : 0, distance(p.long, p.quality), p.long];
+  return pairs.sort((a, b) => compare(score(b), score(a)))[0]!;
+}
+
 export function generatePlan(input: PlanInput): PlannedSession[] {
-  const { goal, targetDate, today, weeklyKm, current5kSeconds } = input;
-  const days = [...new Set(input.days)];
+  const { goal, targetDate, today, weeklyKm, current5kSeconds, sessionsPerWeek } = input;
+  const availableDays = [...new Set(input.days)].sort((a, b) => a - b);
   const first = goal === "FIRST_5K";
 
-  if (days.some((d) => !Number.isInteger(d) || d < 0 || d > 6)) throw new Error("Dias no validos");
+  if (availableDays.some((d) => !Number.isInteger(d) || d < 0 || d > 6)) throw new Error("Dias no validos");
 
   if (first) {
-    const consecutive = days.some((d) => days.includes((d + 1) % 7));
-    if (days.length !== 3 || consecutive) throw new Error("Elige 3 dias que no sean seguidos");
+    if (sessionsPerWeek !== 3) throw new Error("El plan de primeros 5 km es de 3 entrenamientos por semana");
+  } else if (!Number.isInteger(sessionsPerWeek) || sessionsPerWeek < 3 || sessionsPerWeek > 6) {
+    throw new Error("Elige entre 3 y 6 entrenamientos por semana; al menos un dia debe ser de descanso");
+  }
+  if (availableDays.length < sessionsPerWeek) {
+    throw new Error(`Marca al menos ${sessionsPerWeek} dias en los que puedas correr`);
+  }
+
+  const days = pickDays(availableDays, sessionsPerWeek);
+
+  if (first) {
+    if (days.some((d) => days.includes((d + 1) % 7))) {
+      throw new Error("Para empezar necesitas 3 dias que no sean seguidos; marca mas dias disponibles");
+    }
   } else {
-    if (days.length < 3 || days.length > 5) throw new Error("Elige entre 3 y 5 dias");
     if (!(weeklyKm >= 10)) throw new Error("Para mejorar tu marca necesitas al menos 10 km por semana");
     if (!current5kSeconds || current5kSeconds < 780 || current5kSeconds > 3000) {
       throw new Error("Indica tu marca actual de 5 km (entre 13 y 50 minutos)");
@@ -45,9 +95,7 @@ export function generatePlan(input: PlanInput): PlannedSession[] {
   const weeks = Math.min(available, 16);
   const start = targetDate.getTime() - weeks * 7 * DAY;
 
-  const longDay = days.includes(0) ? 0 : days.includes(6) ? 6 : Math.max(...days);
-  const gap = (d: number) => Math.min((d - longDay + 7) % 7, (longDay - d + 7) % 7);
-  const qualityDay = days.filter((d) => d !== longDay).sort((a, b) => gap(b) - gap(a))[0];
+  const { long: longDay, quality: qualityDay } = hardDays(days);
 
   const sessions: PlannedSession[] = [];
   let builds = 0;
@@ -94,7 +142,7 @@ function runWalk(date: Date, week: number, weeks: number): PlannedSession {
 
 function improve(date: Date, week: number, kind: "long" | "quality" | "easy",
   volume: number, dayCount: number, pace: number): PlannedSession {
-  const share = { 3: [0.4, 0.25], 4: [0.33, 0.22], 5: [0.28, 0.2] }[dayCount as 3 | 4 | 5];
+  const share = { 3: [0.4, 0.25], 4: [0.33, 0.22], 5: [0.28, 0.2], 6: [0.25, 0.18] }[dayCount as 3 | 4 | 5 | 6];
   const [longShare, qualityShare] = share as [number, number];
   const easyShare = (1 - longShare - qualityShare) / (dayCount - 2);
   const km = round1(volume * (kind === "long" ? longShare : kind === "quality" ? qualityShare : easyShare));

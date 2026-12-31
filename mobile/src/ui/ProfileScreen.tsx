@@ -26,8 +26,8 @@ const longDate = (iso: string) => `${shortDate(calendarDate(iso))} ${iso.slice(0
 // "25:30" o "1:55:00" a segundos
 const toSeconds = (text: string) => text.split(":").reduce((total, part) => total * 60 + Number(part), 0);
 
-export function ProfileScreen({ user, token, appRecords, weekKm, onLogout }: {
-  user: User; token: string; weekKm: number; appRecords: { FIVE_K: number | null; TEN_K: number | null }; onLogout: () => void;
+export function ProfileScreen({ user, token, appRecords, weekKm, weekDays, onLogout }: {
+  user: User; token: string; weekKm: number; weekDays: number; appRecords: { FIVE_K: number | null; TEN_K: number | null }; onLogout: () => void;
 }) {
   const [data, setData] = useState<ProfileData | null>(null);
   const [form, setForm] = useState({ level: "BEGINNER", weight: "", height: "", birth: "", days: "3" });
@@ -48,7 +48,7 @@ export function ProfileScreen({ user, token, appRecords, weekKm, onLogout }: {
         weight: p.weightKg ? String(Number(p.weightKg)) : "",
         height: p.heightCm ? String(Number(p.heightCm)) : "",
         birth: p.birthDate?.slice(0, 10) ?? "",
-        days: String(p.weeklyAvailableDays),
+        days: String(Math.min(p.weeklyAvailableDays, 6)),
       });
     }
   }
@@ -136,7 +136,8 @@ export function ProfileScreen({ user, token, appRecords, weekKm, onLogout }: {
             <Text style={ui.h2}>Datos del corredor</Text>
             {detail("Nivel", LEVELS.find(([key]) => key === form.level)?.[1] ?? "-")}
             {detail("Kilómetros esta semana", `${weekKm.toFixed(2)} km`)}
-            {detail("Días por semana", form.days)}
+            {detail("Días corridos esta semana", String(weekDays))}
+            {detail("Entrenamientos por semana", form.days)}
             {detail("Peso", form.weight ? `${form.weight} kg` : "-")}
             {detail("Estatura", form.height ? `${form.height} cm` : "-")}
             {detail("Nacimiento", form.birth ? `${longDate(form.birth)} (${age(form.birth)} años)` : "-")}
@@ -160,9 +161,9 @@ export function ProfileScreen({ user, token, appRecords, weekKm, onLogout }: {
               <Chip key={key} label={label} active={form.level === key} onPress={() => set("level")(key)} />
             ))}
           </View>
-          <Text style={ui.muted}>Días por semana</Text>
+          <Text style={ui.muted}>Entrenamientos por semana (mínimo 1 día de descanso)</Text>
           <View style={ui.chips}>
-            {["1", "2", "3", "4", "5", "6", "7"].map((n) => (
+            {["1", "2", "3", "4", "5", "6"].map((n) => (
               <Chip key={n} label={n} active={form.days === n} onPress={() => set("days")(n)} />
             ))}
           </View>

@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Modal, Pressable, ScrollView, Switch, Text, View } from "react-native";
+import { api } from "./api";
 import type { Session } from "./api";
 import { Button, Card, Chip, Field, ui } from "./components";
 import { addDays, C, calendarDate, DAY_NAMES, isoDay, mondayOf, num, shortDate, time } from "./theme";
@@ -9,8 +10,8 @@ const WEEKDAYS = [1, 2, 3, 4, 5, 6, 0];
 
 type Send = (path: string, body: object) => Promise<boolean>;
 
-export function CalendarScreen({ sessions, send, busy, onRun }: {
-  sessions: Session[]; send: Send; busy: boolean; onRun: (session: Session) => void;
+export function CalendarScreen({ sessions, send, busy, onRun, token }: {
+  token: string; sessions: Session[]; send: Send; busy: boolean; onRun: (session: Session) => void;
 }) {
   const [weeksShown, setWeeksShown] = useState(3);
   const [creating, setCreating] = useState(false);
@@ -102,7 +103,7 @@ export function CalendarScreen({ sessions, send, busy, onRun }: {
       </Modal>
       <Modal visible={creating} animationType="slide" presentationStyle="pageSheet"
         onRequestClose={() => setCreating(false)}>
-        <PlanForm send={send} busy={busy} onClose={() => setCreating(false)} />
+        <PlanForm token={token} send={send} busy={busy} onClose={() => setCreating(false)} />
       </Modal>
     </ScrollView>
   );
@@ -155,20 +156,33 @@ function SessionDetail({ session, send, busy, onClose, onRun }: {
   );
 }
 
-function PlanForm({ send, busy, onClose }: { send: Send; busy: boolean; onClose: () => void }) {
+type Volume = { weeklyKm: number; source: "level" | "history"; level: string; sessionsPerWeek: number };
+
+const LEVEL_NAMES: Record<string, string> = { BEGINNER: "Principiante", INTERMEDIATE: "Intermedio", ADVANCED: "Avanzado" };
+
+function PlanForm({ token, send, busy, onClose }: { token: string; send: Send; busy: boolean; onClose: () => void }) {
+  const [volume, setVolume] = useState<Volume | null>(null);
+  useEffect(() => {
+    api("/plans/starting-volume", token)
+      .then((data: Volume) => {
+        setVolume(data);
+        setPerWeek(Math.min(Math.max(data.sessionsPerWeek, 3), 6));
+      })
+      .catch(() => setVolume(null));
+  }, []);
   const [goal, setGoal] = useState<"IMPROVE_5K" | "FIRST_5K">("IMPROVE_5K");
   const [days, setDays] = useState<number[]>([2, 4, 0]);
+  const [perWeek, setPerWeek] = useState(3);
+  const sessionsPerWeek = goal === "FIRST_5K" ? 3 : perWeek;
   const [weeks, setWeeks] = useState(12);
-  const [weeklyKm, setWeeklyKm] = useState("");
   const [best, setBest] = useState("");
   const [healthOk, setHealthOk] = useState(false);
 
   const create = async () => {
     const [min, sec = 0] = best.split(":").map(Number);
     const ok = await send("/plans", {
-      goal, days, healthOk,
+      goal, days, sessionsPerWeek, healthOk,
       targetDate: isoDay(addDays(new Date(), weeks * 7 + 1)),
-      weeklyKm: num(weeklyKm),
       ...(best ? { current5kSeconds: (min ?? 0) * 60 + sec } : {}),
     });
     if (ok) onClose();
@@ -182,28 +196,49 @@ function PlanForm({ send, busy, onClose }: { send: Send; busy: boolean; onClose:
         <Chip label="Mejorar mi marca" active={goal === "IMPROVE_5K"} onPress={() => setGoal("IMPROVE_5K")} />
         <Chip label="Mis primeros 5 km" active={goal === "FIRST_5K"} onPress={() => setGoal("FIRST_5K")} />
       </View>
-      <Text style={ui.muted}>Días para entrenar</Text>
+      <Text style={ui.muted}>¿Cuántos entrenamientos quieres por semana?</Text>
+      <View style={ui.chips}>
+        {(goal === "FIRST_5K" ? [3] : [3, 4, 5, 6]).map((n) => (
+          <Chip key={n} label={String(n)} active={sessionsPerWeek === n} onPress={() => setPerWeek(n)} />
+        ))}
+      </View>
+      <Text style={ui.muted}>¿Qué días puedes correr? Marca todos los que te sirvan.</Text>
       <View style={ui.chips}>
         {WEEKDAYS.map((day) => (
           <Chip key={day} label={DAY_NAMES[day]!} active={days.includes(day)}
             onPress={() => setDays(days.includes(day) ? days.filter((d) => d !== day) : [...days, day])} />
         ))}
       </View>
+      <Text style={ui.muted}>
+        {days.length < sessionsPerWeek
+          ? `Marca al menos ${sessionsPerWeek} días.`
+          : `Repartiremos ${sessionsPerWeek} entrenamientos en tus días, separando los exigentes.`}
+      </Text>
       <Text style={ui.muted}>Tu carrera es en</Text>
       <View style={ui.chips}>
         {[9, 12, 16].map((n) => <Chip key={n} label={`${n} semanas`} active={weeks === n} onPress={() => setWeeks(n)} />)}
       </View>
       {goal === "IMPROVE_5K" && (
         <View style={ui.row}>
-          <Field label="Km por semana" value={weeklyKm} onChange={setWeeklyKm} placeholder="20" keyboard="decimal-pad" />
           <Field label="Marca 5 km" value={best} onChange={setBest} placeholder="28:00" keyboard="numbers-and-punctuation" />
         </View>
+      )}
+      {goal === "IMPROVE_5K" && volume && (
+        <Card>
+          <Text style={ui.muted}>Tu plan arrancará en</Text>
+          <Text style={ui.value}>{volume.weeklyKm} km por semana</Text>
+          <Text style={ui.muted}>
+            {volume.source === "history"
+              ? "Promedio de tus carreras de las últimas 4 semanas."
+              : `Según tu nivel: ${LEVEL_NAMES[volume.level]}. Puedes cambiarlo en Perfil.`}
+          </Text>
+        </Card>
       )}
       <View style={{ flexDirection: "row", gap: 10, alignItems: "center" }}>
         <Switch value={healthOk} onValueChange={setHealthOk} trackColor={{ true: C.lime }} />
         <Text style={[ui.text, { flex: 1 }]}>No tengo lesiones ni problemas de salud</Text>
       </View>
-      <Button label="Crear plan" disabled={busy} onPress={create} />
+      <Button label="Crear plan" disabled={busy || days.length < sessionsPerWeek} onPress={create} />
       <Button label="Cancelar" secondary onPress={onClose} />
     </ScrollView>
   );

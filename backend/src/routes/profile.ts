@@ -46,7 +46,7 @@ profileRouter.put("/", async (req, res) => {
   const weightKg = inRange(req.body?.weightKg, 25, 300);
   const heightCm = inRange(req.body?.heightCm, 100, 250);
   const weeklyKm = inRange(req.body?.weeklyKm, 0, 300);
-  const days = inRange(req.body?.weeklyAvailableDays, 1, 7);
+  const days = inRange(req.body?.weeklyAvailableDays, 1, 6);
   const birth = birthDate ? new Date(`${birthDate}T12:00:00Z`) : undefined;
 
   const invalid = [weightKg, heightCm, weeklyKm, days].includes(null) ||
