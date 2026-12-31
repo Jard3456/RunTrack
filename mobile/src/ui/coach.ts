@@ -1,5 +1,5 @@
 // Decide que decir mientras corres. Ritmos en segundos por kilometro.
-export type Target = { fast: number; slow: number } | null;
+export type Target = { fast: number; slow: number; onlyFast?: boolean } | null;
 
 export type CoachState = { lastSpoken: number; lastCorrection: number };
 
@@ -16,7 +16,7 @@ export function coach(state: CoachState, now: number, pace: number | null, targe
   if (pace === null || now < 45) return null; // sin movimiento o recien empezando
 
   if (target && now - state.lastCorrection >= CORRECTION_EVERY) {
-    const slow = pace > target.slow + MARGIN;
+    const slow = !target.onlyFast && pace > target.slow + MARGIN; // al calentar solo frena
     const fast = pace < target.fast - MARGIN;
     if (slow || fast) {
       state.lastCorrection = now;

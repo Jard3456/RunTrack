@@ -4,7 +4,7 @@ import * as Location from "expo-location";
 import { Accelerometer } from "expo-sensors";
 import * as Speech from "expo-speech";
 import { useEffect, useRef, useState } from "react";
-import { Alert, Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import MapView, { Polyline } from "react-native-maps";
 import type { NewRun, Point, Session } from "./api";
 import { coach, currentPace } from "./coach";
@@ -12,27 +12,27 @@ import type { CoachState, Target } from "./coach";
 import { step as gpsStep } from "./gps";
 import type { Fix } from "./gps";
 import { C, time } from "./theme";
+import { StepList } from "./StepList";
 import { useAutoDim } from "./useAutoDim";
+import { announce, buildSteps, distanceText, paceText, remaining } from "./workout";
+import type { Step } from "./workout";
 
 const say = (text: string) => {
   Speech.stop();
   Speech.speak(text, { language: "es-MX" });
 };
 
-// En las series no se corrige, porque el ritmo meta no aplica al trote de descanso.
-// En el tempo solo se corrige el bloque central (sin el primer ni el ultimo km).
-function targetFor(session: Session | null, done: number): Target {
-  if (!session?.targetPaceMin || !session.targetPaceMax || session.title === "Series") return null;
-  if (session.title === "Tempo") {
-    const end = Number(session.targetDistanceKm ?? 0) * 1000 - 1000;
-    if (done < 1000 || done > end) return null;
-  }
-  return { fast: session.targetPaceMin, slow: session.targetPaceMax };
+// Sin etapa (carrera libre) o en el descanso no hay ritmo que corregir
+function targetFor(step: Step | undefined): Target {
+  if (!step?.pace) return null;
+  return { ...step.pace, onlyFast: step.kind === "warmup" || step.kind === "cooldown" };
 }
 
 type Coordinate = { latitude: number; longitude: number };
 
-export type Finished = { run: NewRun; segments: Coordinate[][]; splits: number[] };
+export type StageResult = { name: string; meters: number; seconds: number };
+
+export type Finished = { run: NewRun; segments: Coordinate[][]; splits: number[]; stages: StageResult[] };
 
 export function RunScreen({ session, onClose, onManual, onFinish }: {
   session: Session | null;
@@ -69,8 +69,59 @@ export function RunScreen({ session, onClose, onManual, onFinish }: {
 
   const clock = () => (elapsed.current + (running.current ? Date.now() - since.current : 0)) / 1000;
 
+  // Etapas de la sesion: en que etapa va y desde que metro y segundo empezo
+  const [steps] = useState(() => buildSteps(session));
+  const [stepIndex, setStepIndex] = useState(0);
+  const current = useRef(0);
+  const from = useRef({ startMeters: 0, startSeconds: 0 });
+  const warned = useRef(false);
+  const stages = useRef<StageResult[]>([]);
+
+  const speak = (text: string) => {
+    if (settings.current.voice) say(text);
+  };
+
+  const stageSoFar = (name: string): StageResult => ({
+    name, meters: total.current - from.current.startMeters, seconds: clock() - from.current.startSeconds,
+  });
+
+  function nextStep() {
+    const step = steps[current.current];
+    if (!step) return;
+    const now = clock();
+    stages.current.push(stageSoFar(step.name));
+    from.current = { startMeters: total.current, startSeconds: now };
+    current.current += 1;
+    setStepIndex(current.current);
+    warned.current = false;
+    // El ritmo se mide de cero en cada etapa y la primera correccion espera 20 s
+    samples.current = [];
+    coachState.current = { lastSpoken: now, lastCorrection: now - 10 };
+    const next = steps[current.current];
+    speak(next ? announce(next)
+      : "Entrenamiento completado. Sigue caminando o presiona detener para guardar.");
+  }
+
+  function checkStep() {
+    const step = steps[current.current];
+    if (!step || !running.current) return;
+    const left = remaining(step, from.current, total.current, clock());
+    if (left <= 0) {
+      nextStep();
+    } else if (!warned.current && step.meters && step.meters >= 300 && left <= 100) {
+      warned.current = true;
+      speak("Faltan 100 metros.");
+    } else if (!warned.current && step.seconds && step.seconds >= 30 && left <= 10) {
+      warned.current = true;
+      speak("Quedan 10 segundos.");
+    }
+  }
+
   useEffect(() => {
-    const timer = setInterval(() => setSeconds(clock()), 500);
+    const timer = setInterval(() => {
+      setSeconds(clock());
+      checkStep();
+    }, 500);
 
     // Detecta pasos: si la aceleracion casi no varia, el telefono esta quieto
     const readings: number[] = [];
@@ -89,8 +140,10 @@ export function RunScreen({ session, onClose, onManual, onFinish }: {
       const now = clock();
       samples.current.push([now, total.current]);
       samples.current = samples.current.filter(([t]) => t >= now - 35);
+      const step = steps[current.current];
+      if (step?.kind === "rest") return;
       const message = coach(coachState.current, now, currentPace(samples.current, now, total.current),
-        targetFor(session, total.current), settings.current.every);
+        targetFor(step), settings.current.every);
       if (message && settings.current.voice) say(message);
     }, 5000);
 
@@ -142,7 +195,10 @@ export function RunScreen({ session, onClose, onManual, onFinish }: {
     running.current = true;
     anchor.current = null;
     samples.current = [];
-    if (settings.current.voice) say(status === "ready" ? "Comenzamos. Buena carrera." : "Continuamos.");
+    const first = steps[0];
+    speak(status !== "ready" ? "Continuamos."
+      : first ? `Comenzamos, son ${steps.length} ${steps.length === 1 ? "etapa" : "etapas"}. ${announce(first)}`
+        : "Comenzamos. Buena carrera.");
     path.current.push([]);
     setStatus("running");
     watcher.current ??= await Location.watchPositionAsync(
@@ -185,6 +241,10 @@ export function RunScreen({ session, onClose, onManual, onFinish }: {
       },
       segments: path.current,
       splits: splits.current,
+      // Incluye lo recorrido en la etapa que quedo a medias
+      stages: steps.length > 1
+        ? [...stages.current, stageSoFar(steps[current.current]?.name ?? "Extra")].filter((s) => s.seconds >= 1)
+        : [],
     });
   }
 
@@ -195,6 +255,12 @@ export function RunScreen({ session, onClose, onManual, onFinish }: {
   );
 
   const km = distance / 1000;
+  const step = steps[stepIndex];
+  const left = step ? Math.max(0, remaining(step, from.current, distance, seconds)) : 0;
+  const leftText = step?.meters ? distanceText(left) : time(Math.ceil(left));
+  const goal = step?.meters ?? step?.seconds ?? 1;
+  const nowPace = currentPace(samples.current, seconds, distance);
+  const upcoming = steps[stepIndex + 1];
 
   return (
     <View style={{ flex: 1 }} onTouchStart={() => status === "running" && wake()}>
@@ -202,6 +268,7 @@ export function RunScreen({ session, onClose, onManual, onFinish }: {
       <Modal visible={dimmed} transparent animationType="fade">
         <Pressable style={s.black} onPress={wake}>
           <Text style={s.blackValue}>{time(seconds)}</Text>
+          {step && <Text style={s.blackStep}>{step.name} · faltan {leftText}</Text>}
           <Text style={s.label}>{km.toFixed(2)} km · toca para ver</Text>
         </Pressable>
       </Modal>
@@ -221,12 +288,43 @@ export function RunScreen({ session, onClose, onManual, onFinish }: {
 
       <View style={s.bottom}>
         {error ? <Text style={s.error}>{error}</Text> : null}
-        {session && (
-          <Text style={s.goal}>
-            Meta: {session.targetDistanceKm ? `${Number(session.targetDistanceKm)} km` : `${session.targetDurationMin} min`}
-            {session.targetPaceMin && session.targetPaceMax
-              ? ` · ${time(session.targetPaceMin)} a ${time(session.targetPaceMax)} /km` : ""}
-          </Text>
+        {session && status === "ready" && (
+          <View style={s.card}>
+            <Text style={s.cardTitle}>
+              {steps.length} {steps.length === 1 ? "etapa" : "etapas"}
+              {session.targetDistanceKm ? ` · ${Number(session.targetDistanceKm)} km` : ` · ${session.targetDurationMin} min`}
+            </Text>
+            <ScrollView style={{ maxHeight: 220 }}>
+              <StepList steps={steps} />
+            </ScrollView>
+          </View>
+        )}
+        {status !== "ready" && steps.length > 0 && (
+          step ? (
+            <View style={s.card}>
+              <Text style={s.label}>ETAPA {stepIndex + 1} DE {steps.length}</Text>
+              <Text style={s.cardTitle}>{step.name}</Text>
+              <Text style={s.left}>{leftText}</Text>
+              <View style={s.track}>
+                <View style={[s.fill, { width: `${Math.min(100, (1 - left / goal) * 100)}%` }]} />
+              </View>
+              <Text style={s.pace}>{step.pace ? "Meta " : ""}{paceText(step)}</Text>
+              {step.kind !== "rest" && nowPace ? <Text style={s.label}>Vas a {time(nowPace)} /km</Text> : null}
+              <View style={s.next}>
+                <Text style={[s.label, { flex: 1 }]}>
+                  {upcoming ? `Después: ${upcoming.name}` : "Última etapa"}
+                </Text>
+                <Pressable onPress={nextStep} hitSlop={10}>
+                  <Text style={s.skip}>Saltar etapa ›</Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : (
+            <View style={s.card}>
+              <Text style={s.cardTitle}>✅ Entrenamiento completado</Text>
+              <Text style={s.label}>Presiona detener para guardar.</Text>
+            </View>
+          )
         )}
         {status !== "running" && (
           <View style={s.options}>
@@ -276,7 +374,15 @@ const s = StyleSheet.create({
   big: { width: 88, height: 88, borderRadius: 44, backgroundColor: C.lime },
   black: { flex: 1, backgroundColor: "#000", alignItems: "center", justifyContent: "center", gap: 8 },
   blackValue: { color: C.muted, fontSize: 56, fontWeight: "800" },
-  goal: { color: C.ink, backgroundColor: C.lime, fontWeight: "800", textAlign: "center", padding: 10, borderRadius: 14, overflow: "hidden" },
+  card: { backgroundColor: "rgba(24,26,31,0.95)", borderRadius: 24, padding: 16, gap: 6 },
+  cardTitle: { color: C.text, fontSize: 18, fontWeight: "800" },
+  left: { color: C.lime, fontSize: 44, fontWeight: "900" },
+  track: { height: 8, borderRadius: 4, backgroundColor: C.line, overflow: "hidden" },
+  fill: { height: 8, backgroundColor: C.lime },
+  pace: { color: C.text, fontSize: 16, fontWeight: "700" },
+  next: { flexDirection: "row", alignItems: "center", marginTop: 4 },
+  skip: { color: C.lime, fontWeight: "800" },
+  blackStep: { color: C.muted, fontSize: 18, fontWeight: "700" },
   options: { flexDirection: "row", justifyContent: "center", gap: 8 },
   option: { backgroundColor: C.card, borderRadius: 20, paddingVertical: 9, paddingHorizontal: 14 },
   optionOn: { backgroundColor: C.lime },

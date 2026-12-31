@@ -4,7 +4,9 @@ import { Modal, Pressable, ScrollView, Switch, Text, View } from "react-native";
 import { api } from "./api";
 import type { Session } from "./api";
 import { Button, Card, Chip, Field, ui } from "./components";
+import { StepList } from "./StepList";
 import { addDays, C, calendarDate, DAY_NAMES, isoDay, mondayOf, num, shortDate, time } from "./theme";
+import { buildSteps } from "./workout";
 
 const WEEKDAYS = [1, 2, 3, 4, 5, 6, 0];
 
@@ -117,6 +119,7 @@ function SessionDetail({ session, send, busy, onClose, onRun }: {
   const [km, setKm] = useState("");
   const [minutes, setMinutes] = useState("");
   const [effort, setEffort] = useState("");
+  const steps = buildSteps(session);
 
   return (
     <ScrollView style={{ backgroundColor: C.bg }} contentContainerStyle={sheet} keyboardShouldPersistTaps="handled">
@@ -127,7 +130,15 @@ function SessionDetail({ session, send, busy, onClose, onRun }: {
         {session.targetPaceMin && session.targetPaceMax
           ? ` · ${time(session.targetPaceMin)} a ${time(session.targetPaceMax)} /km` : ""}
       </Text>
-      <Text style={ui.text}>{session.description}</Text>
+      {steps.length > 1 ? (
+        <Card>
+          <Text style={ui.h2}>{steps.length} etapas</Text>
+          {session.description?.includes("Carga reducida") && <Text style={ui.muted}>Carga reducida un 15 %</Text>}
+          <StepList steps={steps} />
+        </Card>
+      ) : (
+        <Text style={ui.text}>{session.description}</Text>
+      )}
 
       {session.status === "PENDING" && (
         <>

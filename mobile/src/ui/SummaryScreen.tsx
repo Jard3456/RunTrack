@@ -5,7 +5,7 @@ import type { Activity } from "./api";
 import { Bars, Button, Card, Tile, ui } from "./components";
 import { C, shortDate, time } from "./theme";
 
-type Route = { segments: { latitude: number; longitude: number }[][]; splits: number[] };
+type Route = { segments: { latitude: number; longitude: number }[][]; splits: number[]; stages?: { name: string; meters: number; seconds: number }[] };
 
 export type Summary = { activity: Activity; route?: Route; record?: boolean };
 
@@ -60,6 +60,21 @@ export function SummaryScreen({ summary, onClose, onDelete }: {
         <Tile icon="flash" label="RITMO" value={time(activity.averagePaceSecKm)} unit="/km" />
         <Tile icon="flame" label="CALORÍAS" value={String(activity.calories ?? "-")} />
       </View>
+
+      {route?.stages && route.stages.length > 0 && (
+        <Card>
+          <Text style={ui.muted}>POR ETAPA (el total incluye los descansos)</Text>
+          {route.stages.map((stage, i) => (
+            <View key={i} style={ui.between}>
+              <Text style={[ui.text, { flex: 1 }]}>{stage.name}</Text>
+              <Text style={ui.muted}>
+                {Math.round(stage.meters)} m · {time(stage.seconds)}
+                {stage.meters >= 50 ? ` · ${time((stage.seconds / stage.meters) * 1000)} /km` : ""}
+              </Text>
+            </View>
+          ))}
+        </Card>
+      )}
 
       {route && route.splits.length > 0 && (
         <Card>
