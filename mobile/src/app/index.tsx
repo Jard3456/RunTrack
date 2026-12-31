@@ -17,7 +17,7 @@ import { RunScreen } from "../ui/RunScreen";
 import type { Finished } from "../ui/RunScreen";
 import { SummaryScreen } from "../ui/SummaryScreen";
 import type { Summary } from "../ui/SummaryScreen";
-import { C, num } from "../ui/theme";
+import { C, isoDay, mondayOf, num } from "../ui/theme";
 
 const SESSION_KEY = "runtrack-sesion";
 
@@ -281,6 +281,7 @@ export default function App() {
             <ProgressScreen stats={stats} />
           ) : (
             <ProfileScreen user={user!} token={token} onLogout={logout}
+              weekKm={stats?.weekly.find((w) => w.period === isoDay(mondayOf(new Date())))?.distanceKm ?? 0}
               appRecords={{
                 FIVE_K: stats?.records.fiveKSeconds ?? null,
                 TEN_K: stats?.records.tenKSeconds ?? null,
