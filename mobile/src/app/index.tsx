@@ -11,6 +11,7 @@ import { CalendarScreen } from "../ui/CalendarScreen";
 import { Button, Card, Chip, Field, ui } from "../ui/components";
 import type { IconName } from "../ui/components";
 import { HomeScreen } from "../ui/HomeScreen";
+import { ProfileScreen } from "../ui/ProfileScreen";
 import { ProgressScreen } from "../ui/ProgressScreen";
 import { RunScreen } from "../ui/RunScreen";
 import type { Finished } from "../ui/RunScreen";
@@ -37,7 +38,7 @@ export default function App() {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [restoring, setRestoring] = useState(true);
-  const [form, setForm] = useState({ name: "", email: "", password: "", weight: "", km: "", minutes: "", seconds: "" });
+  const [form, setForm] = useState({ name: "", email: "", password: "", km: "", minutes: "", seconds: "" });
   const set = (key: keyof typeof form) => (value: string) => setForm((f) => ({ ...f, [key]: value }));
 
   async function run(action: () => Promise<void>) {
@@ -279,19 +280,11 @@ export default function App() {
           ) : tab === "progress" ? (
             <ProgressScreen stats={stats} />
           ) : (
-            <ScrollView contentContainerStyle={ui.content} keyboardShouldPersistTaps="handled">
-              <Text style={ui.h1}>Perfil</Text>
-              <Card>
-                <Text style={ui.h2}>{user?.name}</Text>
-                <Text style={ui.muted}>{user?.email}</Text>
-                <Field label="Peso (kg), para calcular calorías" value={form.weight} onChange={set("weight")} keyboard="decimal-pad" />
-                <Button label="Guardar peso" disabled={busy} onPress={() => run(async () => {
-                  await api("/profile/weight", token, { weightKg: num(form.weight) }, "PUT");
-                  setMessage("Peso guardado");
-                })} />
-              </Card>
-              <Button label="Cerrar sesión" secondary onPress={logout} />
-            </ScrollView>
+            <ProfileScreen user={user!} token={token} onLogout={logout}
+              appRecords={{
+                FIVE_K: stats?.records.fiveKSeconds ?? null,
+                TEN_K: stats?.records.tenKSeconds ?? null,
+              }} />
           )}
 
           {token && !summary && tab !== "run" ? (
