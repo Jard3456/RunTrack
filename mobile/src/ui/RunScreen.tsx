@@ -43,6 +43,7 @@ export function RunScreen({ session, onClose, onManual, onFinish }: {
   const [distance, setDistance] = useState(0);
   const [segments, setSegments] = useState<Coordinate[][]>([]);
   const [error, setError] = useState("");
+  const [signal, setSignal] = useState("Esperando GPS…");
   const { dimmed, wake } = useAutoDim(status === "running");
 
   const [voice, setVoice] = useState(true);
@@ -79,7 +80,7 @@ export function RunScreen({ session, onClose, onManual, onFinish }: {
       if (readings.length > 15) readings.shift(); // ultimos 3 segundos
       const mean = readings.reduce((a, b) => a + b, 0) / readings.length;
       const deviation = Math.sqrt(readings.reduce((a, b) => a + (b - mean) ** 2, 0) / readings.length);
-      shaking.current = deviation > 0.06;
+      shaking.current = deviation > 0.03;
     });
 
     // Cada 5 segundos decide si hay algo que decir
@@ -106,6 +107,10 @@ export function RunScreen({ session, onClose, onManual, onFinish }: {
   function onPosition({ coords, timestamp }: Location.LocationObject) {
     const point = { latitude: coords.latitude, longitude: coords.longitude };
     map.current?.animateCamera({ center: point });
+    const accuracy = Math.round(coords.accuracy ?? 100);
+    const speed = coords.speed ?? -1;
+    setSignal(`${accuracy > 30 ? "Señal débil" : "GPS"} ±${accuracy} m · ` +
+      `${speed < 0 ? "sin velocidad" : `${speed.toFixed(1)} m/s`} · ${shaking.current ? "con pasos" : "sin pasos"}`);
     if (!running.current) return;
 
     const result = gpsStep(anchor.current, {
@@ -247,6 +252,7 @@ export function RunScreen({ session, onClose, onManual, onFinish }: {
             </View>
           ))}
         </View>
+        {status !== "ready" && <Text style={s.signal}>{signal}</Text>}
         <View style={s.controls}>
           {status === "ready" && round("play", start, true)}
           {status === "running" && round("pause", pause, true)}
@@ -276,5 +282,6 @@ const s = StyleSheet.create({
   optionOn: { backgroundColor: C.lime },
   optionText: { color: C.text, fontWeight: "700" },
   optionTextOn: { color: C.ink, fontWeight: "700" },
+  signal: { alignSelf: "center", color: C.text, backgroundColor: C.card, fontSize: 12, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 12, overflow: "hidden" },
   error: { color: C.text, backgroundColor: C.red, padding: 10, borderRadius: 12, overflow: "hidden" },
 });
