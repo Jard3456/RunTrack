@@ -164,6 +164,34 @@ export default function App() {
     return (await api("/activities", token, item)).activity;
   }
 
+  // Muestra una carrera del historial y descarga su ruta
+  const openActivity = (activity: Activity) => {
+    setSummary({ activity });
+    run(async () => {
+      const { activity: detail } = await api(`/activities/${activity.id}`, token);
+      const segments: { latitude: number; longitude: number }[][] = [];
+      let previous = 0;
+      for (const point of detail.points) {
+        const at = new Date(point.recordedAt).getTime();
+        // Un hueco de mas de un minuto es una pausa: no se une con una linea
+        if (!segments.length || at - previous > 60_000) segments.push([]);
+        segments[segments.length - 1]!.push({ latitude: Number(point.latitude), longitude: Number(point.longitude) });
+        previous = at;
+      }
+      // Solo actualiza si el usuario sigue viendo esa misma carrera
+      setSummary((current) =>
+        current?.activity.id === activity.id ? { activity, route: { segments, splits: [] } } : current);
+    });
+  };
+
+  const deleteActivity = async (id: string) => {
+    const ok = await run(async () => {
+      await api(`/activities/${id}`, token, undefined, "DELETE");
+      await reload(token);
+    });
+    if (ok) setSummary(null);
+  };
+
   async function sync() {
     let last: Activity | null = null;
     const ok = await run(async () => {
@@ -233,11 +261,14 @@ export default function App() {
               <Button label="Crear cuenta" secondary disabled={busy} onPress={() => enter("/auth/register")} />
             </ScrollView>
           ) : summary ? (
-            <SummaryScreen summary={summary} onClose={() => setSummary(null)} />
+            <SummaryScreen summary={summary} onClose={() => setSummary(null)}
+              {...(summary.activity.id === summary.activity.startedAt && summary.route
+                ? {}
+                : { onDelete: () => deleteActivity(summary.activity.id) })} />
           ) : tab === "home" ? (
             <HomeScreen name={user?.name ?? ""} activities={activities} sessions={sessions} stats={stats}
               pending={pending} onSync={sync} onCalendar={() => setTab("calendar")}
-              onOpen={(activity) => setSummary({ activity })} />
+              onOpen={openActivity} />
           ) : tab === "calendar" ? (
             <CalendarScreen sessions={sessions} send={send} busy={busy} onRun={(session) => {
               setRunSession(session);

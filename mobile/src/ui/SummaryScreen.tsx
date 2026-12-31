@@ -1,18 +1,27 @@
 import { Ionicons } from "@expo/vector-icons";
-import { ScrollView, Text, View } from "react-native";
+import { Alert, ScrollView, Text, View } from "react-native";
 import MapView, { Polyline } from "react-native-maps";
 import type { Activity } from "./api";
 import { Bars, Button, Card, Tile, ui } from "./components";
-import type { Finished } from "./RunScreen";
 import { C, shortDate, time } from "./theme";
 
-export type Summary = { activity: Activity; route?: Finished; record?: boolean };
+type Route = { segments: { latitude: number; longitude: number }[][]; splits: number[] };
 
-export function SummaryScreen({ summary, onClose }: { summary: Summary; onClose: () => void }) {
+export type Summary = { activity: Activity; route?: Route; record?: boolean };
+
+export function SummaryScreen({ summary, onClose, onDelete }: {
+  summary: Summary; onClose: () => void; onDelete?: () => void;
+}) {
   const { activity, route, record } = summary;
   const all = route?.segments.flat() ?? [];
   const lats = all.map((p) => p.latitude);
   const lons = all.map((p) => p.longitude);
+
+  const confirmDelete = () =>
+    Alert.alert("¿Borrar esta carrera?", "No se puede deshacer.", [
+      { text: "Cancelar", style: "cancel" },
+      { text: "Borrar", style: "destructive", onPress: onDelete! },
+    ]);
 
   return (
     <ScrollView contentContainerStyle={[ui.content, { paddingBottom: 30 }]}>
@@ -20,7 +29,7 @@ export function SummaryScreen({ summary, onClose }: { summary: Summary; onClose:
 
       <Card style={{ padding: 0, overflow: "hidden" }}>
         {all.length > 1 && (
-          <MapView style={{ height: 230 }} userInterfaceStyle="dark" scrollEnabled={false} zoomEnabled={false}
+          <MapView key={all.length} style={{ height: 230 }} userInterfaceStyle="dark" scrollEnabled={false} zoomEnabled={false}
             initialRegion={{
               latitude: (Math.min(...lats) + Math.max(...lats)) / 2,
               longitude: (Math.min(...lons) + Math.max(...lons)) / 2,
@@ -64,6 +73,7 @@ export function SummaryScreen({ summary, onClose }: { summary: Summary; onClose:
       )}
 
       <Button label="CONTINUAR" onPress={onClose} />
+      {onDelete && <Button label="Borrar carrera" secondary onPress={confirmDelete} />}
     </ScrollView>
   );
 }

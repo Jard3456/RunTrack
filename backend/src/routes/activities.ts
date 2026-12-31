@@ -75,3 +75,42 @@ activitiesRouter.get("/", async (_req, res) => {
 
   res.json({ activities });
 });
+
+// Detalle de una carrera, con su ruta GPS
+activitiesRouter.get("/:id", async (req, res) => {
+  const activity = await prisma.activity.findFirst({
+    where: { id: String(req.params.id), userId: res.locals.userId },
+    include: { points: { orderBy: { sequence: "asc" } } },
+  });
+
+  if (!activity) {
+    res.status(404).json({ error: "Carrera no encontrada" });
+    return;
+  }
+  res.json({ activity });
+});
+
+// Borra la carrera (sus puntos GPS se borran en cascada)
+activitiesRouter.delete("/:id", async (req, res) => {
+  const activity = await prisma.activity.findFirst({
+    where: { id: String(req.params.id), userId: res.locals.userId },
+  });
+
+  if (!activity) {
+    res.status(404).json({ error: "Carrera no encontrada" });
+    return;
+  }
+
+  // Si completaba una sesion del plan, la sesion vuelve a quedar pendiente
+  await prisma.$transaction([
+    ...(activity.trainingSessionId
+      ? [prisma.trainingSession.update({
+          where: { id: activity.trainingSessionId },
+          data: { status: "PENDING", completedAt: null },
+        })]
+      : []),
+    prisma.activity.delete({ where: { id: activity.id } }),
+  ]);
+
+  res.json({ deleted: true });
+});
